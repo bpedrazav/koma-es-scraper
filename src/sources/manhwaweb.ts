@@ -68,6 +68,20 @@ function normalizeTitle(input: string): string {
     .trim();
 }
 
+const SPINOFF_KEYWORDS = [
+  'ragnarok',
+  'arise',
+  'fanbook',
+  'modulo',
+  'heroinas',
+  'gaiden',
+  'anthology',
+  'spin off',
+];
+
+const CHAPTERS_CACHE_TTL_MS = 5 * 60 * 1000;
+const chaptersCache = new Map<string, { expiresAt: number; data: SpanishChapterItem[] }>();
+
 function scoreCandidate(queryNorm: string, item: ManhwaWebSearchItem): number {
   const idSlug = item._id.replace(/_\d+$/, '').replace(/-/g, ' ');
   const candidates = [item.name_esp, item.the_real_name, idSlug]
@@ -76,6 +90,11 @@ function scoreCandidate(queryNorm: string, item: ManhwaWebSearchItem): number {
 
   let best = 0;
   for (const cand of candidates) {
+    const hasUnexpectedSpinoff = SPINOFF_KEYWORDS.some(
+      (kw) => cand.includes(kw) && !queryNorm.includes(kw)
+    );
+    if (hasUnexpectedSpinoff) continue;
+
     if (cand === queryNorm) {
       best = Math.max(best, 100);
     } else if (cand.startsWith(`${queryNorm} `) || cand.endsWith(` ${queryNorm}`)) {
@@ -121,6 +140,12 @@ export async function fetchManhwaWebChapters(
 ): Promise<SpanishChapterItem[]> {
   const queryNorm = normalizeTitle(title);
   if (!queryNorm) return [];
+
+  const cacheKey = `${queryNorm}:${order}`;
+  const cached = chaptersCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
 
   const searchRes = await fetchJson<{ data?: ManhwaWebSearchItem[] }>(
     `${API_BASE}/manhwa/library?buscar=${encodeURIComponent(title.trim())}`
@@ -169,14 +194,19 @@ export async function fetchManhwaWebChapters(
       id: `mw:${slug}`,
       chapter: chStr,
       title: chStr ? `Capítulo ${chStr}` : null,
-      thumbnailUrl: detail?._imagen ?? matchedItem._imagen ?? null,
+      thumbnailUrl: null,
       numeric: Number.isFinite(numeric) ? numeric : 0,
     });
   }
 
   chapters.sort((a, b) => (order === 'desc' ? b.numeric - a.numeric : a.numeric - b.numeric));
 
-  return chapters.map(({ numeric: _n, ...rest }) => rest);
+  const result = chapters.map(({ numeric: _n, ...rest }) => rest);
+  chaptersCache.set(cacheKey, {
+    expiresAt: Date.now() + CHAPTERS_CACHE_TTL_MS,
+    data: result,
+  });
+  return result;
 }
 
 export async function fetchManhwaWebPages(id: string): Promise<SpanishChapterPages | null> {
