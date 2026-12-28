@@ -6,6 +6,7 @@ import {
   fetchManhwaWebPages,
   type SpanishChapterItem,
 } from './sources/manhwaweb.js';
+import { fetchOlympusChapters, fetchOlympusPages } from './sources/olympus.js';
 
 const app = express();
 const PORT = process.env.PORT || 4000;
@@ -34,7 +35,10 @@ app.get('/chapters', async (req, res) => {
   }
 
   try {
-    const chapters: SpanishChapterItem[] = await fetchManhwaWebChapters(title, order);
+    let chapters: SpanishChapterItem[] = await fetchManhwaWebChapters(title, order);
+    if (chapters.length === 0) {
+      chapters = await fetchOlympusChapters(title, order);
+    }
     res.json({ data: chapters, title, order });
   } catch (err) {
     console.error('Error in /chapters:', err);
@@ -51,7 +55,9 @@ app.get('/pages', async (req, res) => {
   }
 
   try {
-    const result = await fetchManhwaWebPages(id);
+    const result = id.startsWith('ol:')
+      ? await fetchOlympusPages(id)
+      : await fetchManhwaWebPages(id);
     if (!result) {
       res.status(404).json({ error: 'Chapter not found', id });
       return;
@@ -94,11 +100,14 @@ app.get('/image', async (req, res) => {
   }
 
   try {
+    const referer = parsed.hostname.includes('imolbl') || parsed.hostname.includes('olympus')
+      ? 'https://olympusbiblioteca.com/'
+      : 'https://manhwaweb.com/';
     const upstream = await fetch(parsed.toString(), {
       headers: {
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        Referer: 'https://manhwaweb.com/',
+        Referer: referer,
       },
     });
 
