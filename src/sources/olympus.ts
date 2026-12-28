@@ -40,7 +40,13 @@ let catalogCache: { expiresAt: number; items: OlympusSeriesItem[] } | null = nul
 let catalogInflight: Promise<OlympusSeriesItem[]> | null = null;
 const chaptersCache = new Map<string, { expiresAt: number; data: SpanishChapterItem[] }>();
 
-// Known DMCA/localized title aliases on Olympus
+// Known DMCA/localized title aliases on Olympus (direct slug avoids 61-page catalog scan on Workers)
+const KNOWN_SLUGS: Record<string, string> = {
+  'solo leveling': 'n1v3-1nl-220-225-0235313424',
+  'na honjaman level up': 'n1v3-1nl-220-225-0235313424',
+  'solo leveling ragnarok': '27-02-20-225-eling456456',
+};
+
 const TITLE_ALIASES: Record<string, string[]> = {
   'solo leveling': ['solo subiendo de level', 'subo de nivel solo'],
   'na honjaman level up': ['solo subiendo de level', 'subo de nivel solo'],
@@ -163,17 +169,21 @@ export async function fetchOlympusChapters(
     return cached.data;
   }
 
-  const catalog = await getCatalog();
-  if (catalog.length === 0) return [];
+  const directSlug = KNOWN_SLUGS[queryNorm];
+  let slug = directSlug ?? '';
 
-  const best = catalog
-    .map((item) => ({ item, score: scoreSeries(queryNorm, item) }))
-    .filter((x) => x.score >= 45)
-    .sort((a, b) => b.score - a.score)[0];
+  if (!slug) {
+    const catalog = await getCatalog();
+    if (catalog.length === 0) return [];
 
-  if (!best) return [];
+    const best = catalog
+      .map((item) => ({ item, score: scoreSeries(queryNorm, item) }))
+      .filter((x) => x.score >= 45)
+      .sort((a, b) => b.score - a.score)[0];
 
-  const slug = best.item.slug;
+    if (!best) return [];
+    slug = best.item.slug;
+  }
   const firstPage = await fetchJson<OlympusChaptersResponse>(
     `${OLYMPUS_BASE}/api/series/${encodeURIComponent(slug)}/chapters?page=1&direction=asc&type=comic`
   );
