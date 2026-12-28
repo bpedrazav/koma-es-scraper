@@ -1,6 +1,11 @@
 import cors from 'cors';
 import 'dotenv/config';
 import express from 'express';
+import {
+  fetchManhwaWebChapters,
+  fetchManhwaWebPages,
+  type SpanishChapterItem,
+} from './sources/manhwaweb.js';
 
 const app = express();
 const PORT = process.env.PORT || 4000;
@@ -8,11 +13,11 @@ const PORT = process.env.PORT || 4000;
 app.use(cors());
 app.use(express.json());
 
-export interface SpanishChapterItem {
-  id: string;
-  chapter: string | null;
-  title?: string | null;
-  thumbnailUrl?: string | null;
+function getBaseUrl(req: express.Request): string {
+  const configured = process.env.PUBLIC_URL?.trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  const proto = req.headers['x-forwarded-proto']?.toString().split(',')[0]?.trim() || req.protocol;
+  return `${proto}://${req.get('host')}`;
 }
 
 app.get('/health', (_req, res) => {
@@ -28,8 +33,13 @@ app.get('/chapters', async (req, res) => {
     return;
   }
 
-  // TODO: Plug in Spanish source adapters here
-  res.json({ data: [] as SpanishChapterItem[], title, order });
+  try {
+    const chapters: SpanishChapterItem[] = await fetchManhwaWebChapters(title, order);
+    res.json({ data: chapters, title, order });
+  } catch (err) {
+    console.error('Error in /chapters:', err);
+    res.status(502).json({ error: 'Failed to fetch Spanish chapters' });
+  }
 });
 
 app.get('/pages', async (req, res) => {
@@ -40,7 +50,72 @@ app.get('/pages', async (req, res) => {
     return;
   }
 
-  res.status(404).json({ error: 'Chapter not found', id });
+  try {
+    const result = await fetchManhwaWebPages(id);
+    if (!result) {
+      res.status(404).json({ error: 'Chapter not found', id });
+      return;
+    }
+
+    const baseUrl = getBaseUrl(req);
+    const proxiedPages = result.pages.map(
+      (pageUrl) => `${baseUrl}/image?url=${encodeURIComponent(pageUrl)}`
+    );
+
+    res.json({
+      chapter: result.chapter,
+      title: result.title,
+      pages: proxiedPages,
+    });
+  } catch (err) {
+    console.error('Error in /pages:', err);
+    res.status(502).json({ error: 'Failed to fetch Spanish chapter pages' });
+  }
+});
+
+app.get('/image', async (req, res) => {
+  const targetUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+  if (!targetUrl) {
+    res.status(400).json({ error: 'Query parameter "url" is required.' });
+    return;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    res.status(400).json({ error: 'Invalid URL.' });
+    return;
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    res.status(400).json({ error: 'Unsupported protocol.' });
+    return;
+  }
+
+  try {
+    const upstream = await fetch(parsed.toString(), {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Referer: 'https://manhwaweb.com/',
+      },
+    });
+
+    if (!upstream.ok) {
+      res.status(upstream.status).json({ error: 'Failed to fetch upstream image' });
+      return;
+    }
+
+    const contentType = upstream.headers.get('content-type') || 'image/webp';
+    const arrayBuffer = await upstream.arrayBuffer();
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(Buffer.from(arrayBuffer));
+  } catch (err) {
+    console.error('Error in /image:', err);
+    res.status(502).json({ error: 'Image proxy error' });
+  }
 });
 
 app.listen(PORT, () => {
