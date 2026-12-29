@@ -2,11 +2,11 @@ import cors from 'cors';
 import 'dotenv/config';
 import express from 'express';
 import {
-  fetchManhwaWebChapters,
-  fetchManhwaWebPages,
+  fetchAllSpanishChapters,
+  fetchSpanishPagesById,
+  getRefererForImageHost,
   type SpanishChapterItem,
-} from './sources/manhwaweb.js';
-import { fetchOlympusChapters, fetchOlympusPages } from './sources/olympus.js';
+} from './sources/index.js';
 
 const app = express();
 const PORT = process.env.PORT || 4000;
@@ -35,10 +35,7 @@ app.get('/chapters', async (req, res) => {
   }
 
   try {
-    let chapters: SpanishChapterItem[] = await fetchManhwaWebChapters(title, order);
-    if (chapters.length === 0) {
-      chapters = await fetchOlympusChapters(title, order);
-    }
+    const chapters: SpanishChapterItem[] = await fetchAllSpanishChapters(title, order);
     res.json({ data: chapters, title, order });
   } catch (err) {
     console.error('Error in /chapters:', err);
@@ -55,9 +52,7 @@ app.get('/pages', async (req, res) => {
   }
 
   try {
-    const result = id.startsWith('ol:')
-      ? await fetchOlympusPages(id)
-      : await fetchManhwaWebPages(id);
+    const result = await fetchSpanishPagesById(id);
     if (!result) {
       res.status(404).json({ error: 'Chapter not found', id });
       return;
@@ -100,9 +95,7 @@ app.get('/image', async (req, res) => {
   }
 
   try {
-    const referer = parsed.hostname.includes('imolbl') || parsed.hostname.includes('olympus')
-      ? 'https://olympusbiblioteca.com/'
-      : 'https://manhwaweb.com/';
+    const referer = getRefererForImageHost(parsed.hostname);
     const upstream = await fetch(parsed.toString(), {
       headers: {
         'User-Agent':
