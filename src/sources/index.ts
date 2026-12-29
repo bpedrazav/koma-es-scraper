@@ -76,16 +76,49 @@ export async function fetchSpanishPagesById(
   return fetchManhwaWebPages(id);
 }
 
-export function getRefererForImageHost(hostname: string): string {
+const ALLOWED_IMAGE_HOST_SUFFIXES = [
+  'img1mw.xyz',
+  'img2mw.xyz',
+  'manhwaweb.com',
+  'comicknew.pictures',
+  'comick.pictures',
+  'comick.art',
+  'imolbl1.site',
+  'imolbl2.site',
+  'olympusbiblioteca.com',
+  'anzmanga25.com',
+  'drive.google.com',
+  'googleusercontent.com',
+  'blogspot.com',
+  'imgur.com',
+];
+
+export function isAllowedScraperImageHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
-  if (host.includes('comick')) return 'https://comick.art/';
   if (
-    host.includes('anzmanga') ||
-    host.includes('drive.google') ||
-    host.includes('googleusercontent')
+    !host ||
+    host === 'localhost' ||
+    host === '::1' ||
+    host.startsWith('127.') ||
+    host.startsWith('10.') ||
+    host.startsWith('192.168.') ||
+    host.startsWith('169.254.') ||
+    /^\d+\.\d+\.\d+\.\d+$/.test(host)
   ) {
-    return 'https://www.anzmanga25.com/';
+    return false;
   }
+  return ALLOWED_IMAGE_HOST_SUFFIXES.some(
+    (suffix) => host === suffix || host.endsWith(`.${suffix}`)
+  );
+}
+
+export function getRefererForImageHost(hostname: string): string | null {
+  const host = hostname.toLowerCase();
+  if (host.includes('drive.google') || host.includes('googleusercontent')) {
+    return null;
+  }
+  if (host.includes('comick')) return 'https://comick.art/';
+  if (host.includes('anzmanga')) return 'https://www.anzmanga25.com/';
   if (host.includes('imolbl') || host.includes('olympus')) {
     return 'https://olympusbiblioteca.com/';
   }

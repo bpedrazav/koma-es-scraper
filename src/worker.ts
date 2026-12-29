@@ -2,12 +2,14 @@ import {
   fetchAllSpanishChapters,
   fetchSpanishPagesById,
   getRefererForImageHost,
+  isAllowedScraperImageHost,
 } from './sources/index.js';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
+  'X-Content-Type-Options': 'nosniff',
 };
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -90,29 +92,35 @@ export default {
         return jsonResponse({ error: 'Invalid URL.' }, 400);
       }
 
-      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-        return jsonResponse({ error: 'Unsupported protocol.' }, 400);
+      if (parsed.protocol !== 'https:' || !isAllowedScraperImageHost(parsed.hostname)) {
+        return jsonResponse({ error: 'Image host not allowed.' }, 403);
       }
 
       try {
         const referer = getRefererForImageHost(parsed.hostname);
+        const headers: Record<string, string> = {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        };
+        if (referer) {
+          headers.Referer = referer;
+        }
 
-        const upstream = await fetch(parsed.toString(), {
-          headers: {
-            'User-Agent':
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-            Referer: referer,
-          },
-        });
+        const upstream = await fetch(parsed.toString(), { headers });
 
         if (!upstream.ok) {
           return jsonResponse({ error: 'Failed to fetch upstream image' }, upstream.status);
         }
 
+        const contentType = upstream.headers.get('content-type') || '';
+        if (!contentType.toLowerCase().startsWith('image/')) {
+          return jsonResponse({ error: 'Upstream did not return an image' }, 502);
+        }
+
         return new Response(upstream.body, {
           status: 200,
           headers: {
-            'Content-Type': upstream.headers.get('content-type') || 'image/webp',
+            'Content-Type': contentType,
             'Cache-Control': 'public, max-age=86400',
             ...CORS_HEADERS,
           },
