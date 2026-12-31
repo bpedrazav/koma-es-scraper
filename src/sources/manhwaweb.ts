@@ -23,6 +23,10 @@ interface ManhwaWebChapterRaw {
   chapter?: number | string;
   link?: string;
   create?: number;
+  versions?: Array<{
+    link?: string;
+    create?: number;
+  }>;
 }
 
 interface ManhwaWebDetailResponse {
@@ -134,6 +138,28 @@ async function fetchJson<T>(url: string): Promise<T | null> {
   }
 }
 
+function extractLeerSlug(link?: string): string {
+  if (!link) return '';
+  const leerIdx = link.indexOf('/leer/');
+  return leerIdx >= 0 ? link.slice(leerIdx + '/leer/'.length).trim() : '';
+}
+
+function resolveChapterSlug(ch: ManhwaWebChapterRaw): string {
+  if (Array.isArray(ch.versions) && ch.versions.length > 0) {
+    const validVersions = ch.versions
+      .map((v) => ({
+        slug: extractLeerSlug(v.link),
+        create: typeof v.create === 'number' ? v.create : 0,
+      }))
+      .filter((v) => Boolean(v.slug))
+      .sort((a, b) => b.create - a.create);
+    if (validVersions.length > 0) {
+      return validVersions[0].slug;
+    }
+  }
+  return extractLeerSlug(ch.link);
+}
+
 export async function fetchManhwaWebChapters(
   title: string,
   order: 'asc' | 'desc' = 'asc'
@@ -179,9 +205,7 @@ export async function fetchManhwaWebChapters(
   const chapters: Array<SpanishChapterItem & { numeric: number }> = [];
 
   for (const ch of rawChapters) {
-    if (!ch.link) continue;
-    const leerIdx = ch.link.indexOf('/leer/');
-    const slug = leerIdx >= 0 ? ch.link.slice(leerIdx + '/leer/'.length).trim() : '';
+    const slug = resolveChapterSlug(ch);
     if (!slug) continue;
 
     const chStr = ch.chapter !== undefined && ch.chapter !== null ? String(ch.chapter) : null;
@@ -213,16 +237,27 @@ export async function fetchManhwaWebPages(id: string): Promise<SpanishChapterPag
   const slug = id.startsWith('mw:') ? id.slice(3) : id;
   if (!slug) return null;
 
-  const data = await fetchJson<ManhwaWebChapterResponse>(
-    `${API_BASE}/chapters/see_new/${encodeURIComponent(slug)}`
-  );
-  if (!data || !Array.isArray(data.img) || data.img.length === 0) {
-    return null;
+  const candidates = new Set<string>([slug]);
+  const base = slug.replace(/_\d+$/, '');
+  if (base !== slug) {
+    candidates.add(base);
+  }
+  candidates.add(`${base}_01`);
+  candidates.add(`${base}_02`);
+  candidates.add(`${base}_03`);
+
+  for (const candidate of candidates) {
+    const data = await fetchJson<ManhwaWebChapterResponse>(
+      `${API_BASE}/chapters/see_new/${encodeURIComponent(candidate)}`
+    );
+    if (data && Array.isArray(data.img) && data.img.length > 0) {
+      return {
+        chapter: data.chapter !== undefined && data.chapter !== null ? String(data.chapter) : null,
+        title: data.name ?? null,
+        pages: data.img,
+      };
+    }
   }
 
-  return {
-    chapter: data.chapter !== undefined && data.chapter !== null ? String(data.chapter) : null,
-    title: data.name ?? null,
-    pages: data.img,
-  };
+  return null;
 }
